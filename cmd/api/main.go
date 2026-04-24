@@ -15,7 +15,8 @@ import (
 	transporthttp "example.com/taskservice/internal/transport/http"
 	swaggerdocs "example.com/taskservice/internal/transport/http/docs"
 	httphandlers "example.com/taskservice/internal/transport/http/handlers"
-	"example.com/taskservice/internal/usecase/task"
+	recurrenceusecase "example.com/taskservice/internal/usecase/recurrence"
+	taskusecase "example.com/taskservice/internal/usecase/task"
 )
 
 func main() {
@@ -36,10 +37,17 @@ func main() {
 	defer pool.Close()
 
 	taskRepo := postgresrepo.New(pool)
-	taskUsecase := task.NewService(taskRepo)
-	taskHandler := httphandlers.NewTaskHandler(taskUsecase)
+	recurrenceRepo := postgresrepo.NewRecurrenceRepository(pool)
+
+	taskSvc := taskusecase.NewService(taskRepo, recurrenceRepo)
+	recurrenceSvc := recurrenceusecase.NewService(recurrenceRepo, taskRepo)
+
+	taskHandler := httphandlers.NewTaskHandler(taskSvc)
 	docsHandler := swaggerdocs.NewHandler()
 	router := transporthttp.NewRouter(taskHandler, docsHandler)
+
+	scheduler := recurrenceusecase.NewScheduler(recurrenceSvc, logger, 1*time.Minute)
+	go scheduler.Run(ctx)
 
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
