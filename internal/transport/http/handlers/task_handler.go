@@ -31,6 +31,7 @@ func (h *TaskHandler) Create(w http.ResponseWriter, r *http.Request) {
 		Title:       req.Title,
 		Description: req.Description,
 		Status:      req.Status,
+		Recurrence:  mapRecurrenceDTO(req.Recurrence),
 	})
 	if err != nil {
 		writeUsecaseError(w, err)
@@ -73,6 +74,7 @@ func (h *TaskHandler) Update(w http.ResponseWriter, r *http.Request) {
 		Title:       req.Title,
 		Description: req.Description,
 		Status:      req.Status,
+		Recurrence:  mapRecurrenceDTO(req.Recurrence),
 	})
 	if err != nil {
 		writeUsecaseError(w, err)
@@ -110,6 +112,19 @@ func (h *TaskHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, response)
+}
+
+func mapRecurrenceDTO(dto *recurrenceDTO) *taskusecase.RecurrenceInput {
+	if dto == nil {
+		return nil
+	}
+
+	return &taskusecase.RecurrenceInput{
+		Type:          dto.Type,
+		DayOfMonth:    dto.DayOfMonth,
+		SpecificDates: dto.SpecificDates,
+		IsActive:      dto.IsActive,
+	}
 }
 
 func getIDFromRequest(r *http.Request) (int64, error) {
