@@ -15,5 +15,4 @@ ADD COLUMN IF NOT EXISTS generated_by_rule_id BIGINT NULL REFERENCES task_recurr
 ADD COLUMN IF NOT EXISTS scheduled_for TIMESTAMPTZ NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS ux_tasks_generated_rule_date
-ON tasks (generated_by_rule_id, scheduled_for)
-WHERE generated_by_rule_id IS NOT NULL AND scheduled_for IS NOT NULL;
+ON tasks (generated_by_rule_id, scheduled_for);
