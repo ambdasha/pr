@@ -6,18 +6,21 @@ import (
 	"strings"
 	"time"
 
+	recurrencedomain "example.com/taskservice/internal/domain/recurrence"
 	taskdomain "example.com/taskservice/internal/domain/task"
 )
 
 type Service struct {
-	repo Repository
-	now  func() time.Time
+	repo           Repository
+	recurrenceRepo RecurrenceRuleRepository
+	now            func() time.Time
 }
 
-func NewService(repo Repository) *Service {
+func NewService(repo Repository, recurrenceRepo RecurrenceRuleRepository) *Service {
 	return &Service{
-		repo: repo,
-		now:  func() time.Time { return time.Now().UTC() },
+		repo:           repo,
+		recurrenceRepo: recurrenceRepo,
+		now:            func() time.Time { return time.Now().UTC() },
 	}
 }
 
@@ -39,6 +42,22 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (*taskdomain.Ta
 	created, err := s.repo.Create(ctx, model)
 	if err != nil {
 		return nil, err
+	}
+
+	if normalized.Recurrence != nil {
+		rule := &recurrencedomain.Rule{
+			TaskTemplateID: created.ID,
+			Type:           normalized.Recurrence.Type,
+			DayOfMonth:     normalized.Recurrence.DayOfMonth,
+			SpecificDates:  normalized.Recurrence.SpecificDates,
+			IsActive:       normalized.Recurrence.IsActive,
+			CreatedAt:      now,
+			UpdatedAt:      now,
+		}
+
+		if _, err := s.recurrenceRepo.Create(ctx, rule); err != nil {
+			return nil, err
+		}
 	}
 
 	return created, nil
@@ -70,12 +89,7 @@ func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) (*tas
 		UpdatedAt:   s.now(),
 	}
 
-	updated, err := s.repo.Update(ctx, model)
-	if err != nil {
-		return nil, err
-	}
-
-	return updated, nil
+	return s.repo.Update(ctx, model)
 }
 
 func (s *Service) Delete(ctx context.Context, id int64) error {
@@ -106,6 +120,12 @@ func validateCreateInput(input CreateInput) (CreateInput, error) {
 		return CreateInput{}, fmt.Errorf("%w: invalid status", ErrInvalidInput)
 	}
 
+	if input.Recurrence != nil {
+		if err := validateRecurrenceInput(*input.Recurrence); err != nil {
+			return CreateInput{}, err
+		}
+	}
+
 	return input, nil
 }
 
@@ -121,5 +141,34 @@ func validateUpdateInput(input UpdateInput) (UpdateInput, error) {
 		return UpdateInput{}, fmt.Errorf("%w: invalid status", ErrInvalidInput)
 	}
 
+	if input.Recurrence != nil {
+		if err := validateRecurrenceInput(*input.Recurrence); err != nil {
+			return UpdateInput{}, err
+		}
+	}
+
 	return input, nil
 }
+
+func validateRecurrenceInput(input RecurrenceInput) error {
+	if !input.Type.Valid() {
+		return fmt.Errorf("%w: invalid recurrence type", ErrInvalidInput)
+	}
+
+	switch input.Type {
+	case recurrencedomain.TypeMonthly:
+		if input.DayOfMonth == nil {
+			return fmt.Errorf("%w: day_of_month is required", ErrInvalidInput)
+		}
+		if *input.DayOfMonth < 1 || *input.DayOfMonth > 30 {
+			return fmt.Errorf("%w: day_of_month must be between 1 and 30", ErrInvalidInput)
+		}
+	case recurrencedomain.TypeSpecificDates:
+		if len(input.SpecificDates) == 0 {
+			return fmt.Errorf("%w: specific_dates cannot be empty", ErrInvalidInput)
+		}
+	}
+
+	return nil
+}
+

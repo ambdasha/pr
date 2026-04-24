@@ -2,7 +2,9 @@ package task
 
 import (
 	"context"
+	"time"
 
+	recurrencedomain "example.com/taskservice/internal/domain/recurrence"
 	taskdomain "example.com/taskservice/internal/domain/task"
 )
 
@@ -12,6 +14,19 @@ type Repository interface {
 	Update(ctx context.Context, task *taskdomain.Task) (*taskdomain.Task, error)
 	Delete(ctx context.Context, id int64) error
 	List(ctx context.Context) ([]taskdomain.Task, error)
+
+	CreateGeneratedTask(
+		ctx context.Context,
+		templateTaskID int64,
+		scheduledFor time.Time,
+		ruleID int64,
+	) (*taskdomain.Task, error)
+
+	ExistsGeneratedTask(ctx context.Context, ruleID int64, scheduledFor time.Time) (bool, error)
+}
+
+type RecurrenceRuleRepository interface {
+	Create(ctx context.Context, rule *recurrencedomain.Rule) (*recurrencedomain.Rule, error)
 }
 
 type Usecase interface {
@@ -22,14 +37,23 @@ type Usecase interface {
 	List(ctx context.Context) ([]taskdomain.Task, error)
 }
 
+type RecurrenceInput struct {
+	Type         recurrencedomain.Type
+	DayOfMonth   *int
+	SpecificDates []time.Time
+	IsActive     bool
+}
+
 type CreateInput struct {
 	Title       string
 	Description string
 	Status      taskdomain.Status
+	Recurrence  *RecurrenceInput
 }
 
 type UpdateInput struct {
 	Title       string
 	Description string
 	Status      taskdomain.Status
+	Recurrence  *RecurrenceInput
 }
