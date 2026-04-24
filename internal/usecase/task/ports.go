@@ -14,19 +14,19 @@ type Repository interface {
 	Update(ctx context.Context, task *taskdomain.Task) (*taskdomain.Task, error)
 	Delete(ctx context.Context, id int64) error
 	List(ctx context.Context) ([]taskdomain.Task, error)
-
-	CreateGeneratedTask(
-		ctx context.Context,
-		templateTaskID int64,
-		scheduledFor time.Time,
-		ruleID int64,
-	) (*taskdomain.Task, error)
-
+	CreateGeneratedTask(ctx context.Context, templateTaskID int64, scheduledFor time.Time, ruleID int64) (*taskdomain.Task, error)
 	ExistsGeneratedTask(ctx context.Context, ruleID int64, scheduledFor time.Time) (bool, error)
 }
 
 type RecurrenceRuleRepository interface {
 	Create(ctx context.Context, rule *recurrencedomain.Rule) (*recurrencedomain.Rule, error)
+	GetByTaskTemplateID(ctx context.Context, taskTemplateID int64) (*recurrencedomain.Rule, error)
+	Update(ctx context.Context, rule *recurrencedomain.Rule) (*recurrencedomain.Rule, error)
+	DeleteByTaskTemplateID(ctx context.Context, taskTemplateID int64) error
+}
+
+type TransactionManager interface {
+	WithinTransaction(ctx context.Context, fn func(ctx context.Context) error) error
 }
 
 type Usecase interface {
@@ -38,10 +38,10 @@ type Usecase interface {
 }
 
 type RecurrenceInput struct {
-	Type         recurrencedomain.Type
-	DayOfMonth   *int
+	Type          recurrencedomain.Type
+	DayOfMonth    *int
 	SpecificDates []time.Time
-	IsActive     bool
+	IsActive      *bool
 }
 
 type CreateInput struct {

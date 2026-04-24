@@ -2,6 +2,7 @@ package recurrence
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -35,7 +36,7 @@ func (s *Service) CreateRule(ctx context.Context, input CreateRuleInput) (*recur
 		Type:           normalized.Type,
 		DayOfMonth:     normalized.DayOfMonth,
 		SpecificDates:  normalized.SpecificDates,
-		IsActive:       normalized.IsActive,
+		IsActive:       resolveIsActive(normalized.IsActive),
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
@@ -61,7 +62,7 @@ func (s *Service) UpdateRule(ctx context.Context, id int64, input UpdateRuleInpu
 	current.Type = normalized.Type
 	current.DayOfMonth = normalized.DayOfMonth
 	current.SpecificDates = normalized.SpecificDates
-	current.IsActive = normalized.IsActive
+	current.IsActive = resolveIsActive(normalized.IsActive)
 	current.UpdatedAt = s.now()
 
 	return s.repo.Update(ctx, current)
@@ -82,17 +83,19 @@ func (s *Service) GenerateDueTasks(ctx context.Context, now time.Time) error {
 			continue
 		}
 
-		exists, err := s.taskRepo.ExistsGeneratedTask(ctx, rule.ID, today)
+		created, err := s.taskRepo.CreateGeneratedTask(ctx, rule.TaskTemplateID, today, rule.ID)
 		if err != nil {
+			if errors.Is(err, recurrencedomain.ErrDuplicateTask) {
+				if err := s.repo.SetLastGeneratedAt(ctx, rule.ID, today); err != nil {
+					return err
+				}
+				continue
+			}
 			return err
-		}
-		if exists {
-			continue
 		}
 
-		_, err = s.taskRepo.CreateGeneratedTask(ctx, rule.TaskTemplateID, today, rule.ID)
-		if err != nil {
-			return err
+		if created == nil {
+			continue
 		}
 
 		if err := s.repo.SetLastGeneratedAt(ctx, rule.ID, today); err != nil {
@@ -111,13 +114,8 @@ func shouldGenerateToday(rule recurrencedomain.Rule, today time.Time) bool {
 	switch rule.Type {
 	case recurrencedomain.TypeDaily:
 		return true
-
 	case recurrencedomain.TypeMonthly:
-		if rule.DayOfMonth == nil {
-			return false
-		}
-		return today.Day() == *rule.DayOfMonth
-
+		return rule.DayOfMonth != nil && today.Day() == *rule.DayOfMonth
 	case recurrencedomain.TypeSpecificDates:
 		for _, d := range rule.SpecificDates {
 			if sameDate(today, d) {
@@ -125,13 +123,10 @@ func shouldGenerateToday(rule recurrencedomain.Rule, today time.Time) bool {
 			}
 		}
 		return false
-
 	case recurrencedomain.TypeEvenDays:
 		return today.Day()%2 == 0
-
 	case recurrencedomain.TypeOddDays:
 		return today.Day()%2 != 0
-
 	default:
 		return false
 	}
@@ -147,10 +142,6 @@ func validateCreateRuleInput(input CreateRuleInput) (CreateRuleInput, error) {
 	if err := validateTypeSpecificFields(input.Type, input.DayOfMonth, input.SpecificDates); err != nil {
 		return CreateRuleInput{}, err
 	}
-	if !input.IsActive {
-		input.IsActive = true
-	}
-
 	input.SpecificDates = normalizeDates(input.SpecificDates)
 	return input, nil
 }
@@ -162,22 +153,16 @@ func validateUpdateRuleInput(input UpdateRuleInput) (UpdateRuleInput, error) {
 	if err := validateTypeSpecificFields(input.Type, input.DayOfMonth, input.SpecificDates); err != nil {
 		return UpdateRuleInput{}, err
 	}
-
 	input.SpecificDates = normalizeDates(input.SpecificDates)
 	return input, nil
 }
 
-func validateTypeSpecificFields(
-	t recurrencedomain.Type,
-	dayOfMonth *int,
-	specificDates []time.Time,
-) error {
+func validateTypeSpecificFields(t recurrencedomain.Type, dayOfMonth *int, specificDates []time.Time) error {
 	switch t {
 	case recurrencedomain.TypeDaily, recurrencedomain.TypeEvenDays, recurrencedomain.TypeOddDays:
 		if dayOfMonth != nil || len(specificDates) > 0 {
 			return fmt.Errorf("%w: extra fields are not allowed for this type", ErrInvalidInput)
 		}
-
 	case recurrencedomain.TypeMonthly:
 		if dayOfMonth == nil {
 			return fmt.Errorf("%w: day_of_month is required", ErrInvalidInput)
@@ -188,7 +173,6 @@ func validateTypeSpecificFields(
 		if len(specificDates) > 0 {
 			return fmt.Errorf("%w: specific_dates are not allowed for monthly", ErrInvalidInput)
 		}
-
 	case recurrencedomain.TypeSpecificDates:
 		if dayOfMonth != nil {
 			return fmt.Errorf("%w: day_of_month is not allowed for specific_dates", ErrInvalidInput)
@@ -196,11 +180,9 @@ func validateTypeSpecificFields(
 		if len(specificDates) == 0 {
 			return fmt.Errorf("%w: specific_dates cannot be empty", ErrInvalidInput)
 		}
-
 	default:
 		return fmt.Errorf("%w: unsupported recurrence type", ErrInvalidInput)
 	}
-
 	return nil
 }
 
@@ -239,7 +221,12 @@ func normalizeDate(t time.Time) time.Time {
 }
 
 func sameDate(a, b time.Time) bool {
-	a = normalizeDate(a)
-	b = normalizeDate(b)
-	return a.Equal(b)
+	return normalizeDate(a).Equal(normalizeDate(b))
+}
+
+func resolveIsActive(value *bool) bool {
+	if value == nil {
+		return true
+	}
+	return *value
 }
