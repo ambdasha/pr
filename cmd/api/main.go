@@ -38,8 +38,9 @@ func main() {
 
 	taskRepo := postgresrepo.New(pool)
 	recurrenceRepo := postgresrepo.NewRecurrenceRepository(pool)
+	txManager := postgresrepo.NewTxManager(pool)
 
-	taskSvc := taskusecase.NewService(taskRepo, recurrenceRepo)
+	taskSvc := taskusecase.NewService(taskRepo, recurrenceRepo, txManager)
 	recurrenceSvc := recurrenceusecase.NewService(recurrenceRepo, taskRepo)
 
 	taskHandler := httphandlers.NewTaskHandler(taskSvc)
