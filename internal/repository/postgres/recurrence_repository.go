@@ -28,9 +28,7 @@ func (r *RecurrenceRepository) Create(ctx context.Context, rule *recurrencedomai
 		RETURNING id, task_template_id, type, day_of_month, specific_dates, is_active, last_generated_at, created_at, updated_at
 	`
 
-	row := r.pool.QueryRow(
-		ctx,
-		query,
+	row := dbFromContext(ctx, r.pool).QueryRow(ctx, query,
 		rule.TaskTemplateID,
 		rule.Type,
 		rule.DayOfMonth,
@@ -56,9 +54,7 @@ func (r *RecurrenceRepository) Update(ctx context.Context, rule *recurrencedomai
 		RETURNING id, task_template_id, type, day_of_month, specific_dates, is_active, last_generated_at, created_at, updated_at
 	`
 
-	row := r.pool.QueryRow(
-		ctx,
-		query,
+	row := dbFromContext(ctx, r.pool).QueryRow(ctx, query,
 		rule.Type,
 		rule.DayOfMonth,
 		mustJSON(rule.SpecificDates),
@@ -85,7 +81,7 @@ func (r *RecurrenceRepository) GetByID(ctx context.Context, id int64) (*recurren
 		WHERE id = $1
 	`
 
-	row := r.pool.QueryRow(ctx, query, id)
+	row := dbFromContext(ctx, r.pool).QueryRow(ctx, query, id)
 	found, err := scanRule(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -97,6 +93,32 @@ func (r *RecurrenceRepository) GetByID(ctx context.Context, id int64) (*recurren
 	return found, nil
 }
 
+func (r *RecurrenceRepository) GetByTaskTemplateID(ctx context.Context, taskTemplateID int64) (*recurrencedomain.Rule, error) {
+	const query = `
+		SELECT id, task_template_id, type, day_of_month, specific_dates, is_active, last_generated_at, created_at, updated_at
+		FROM task_recurrence_rules
+		WHERE task_template_id = $1
+	`
+
+	row := dbFromContext(ctx, r.pool).QueryRow(ctx, query, taskTemplateID)
+	found, err := scanRule(row)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, recurrencedomain.ErrNotFound
+		}
+		return nil, err
+	}
+
+	return found, nil
+}
+
+func (r *RecurrenceRepository) DeleteByTaskTemplateID(ctx context.Context, taskTemplateID int64) error {
+	const query = `DELETE FROM task_recurrence_rules WHERE task_template_id = $1`
+
+	_, err := dbFromContext(ctx, r.pool).Exec(ctx, query, taskTemplateID)
+	return err
+}
+
 func (r *RecurrenceRepository) ListActive(ctx context.Context) ([]recurrencedomain.Rule, error) {
 	const query = `
 		SELECT id, task_template_id, type, day_of_month, specific_dates, is_active, last_generated_at, created_at, updated_at
@@ -105,7 +127,7 @@ func (r *RecurrenceRepository) ListActive(ctx context.Context) ([]recurrencedoma
 		ORDER BY id ASC
 	`
 
-	rows, err := r.pool.Query(ctx, query)
+	rows, err := dbFromContext(ctx, r.pool).Query(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +156,7 @@ func (r *RecurrenceRepository) SetLastGeneratedAt(ctx context.Context, ruleID in
 		WHERE id = $2
 	`
 
-	_, err := r.pool.Exec(ctx, query, generatedAt, ruleID)
+	_, err := dbFromContext(ctx, r.pool).Exec(ctx, query, generatedAt, ruleID)
 	return err
 }
 
@@ -144,9 +166,9 @@ type recurrenceScanner interface {
 
 func scanRule(scanner recurrenceScanner) (*recurrencedomain.Rule, error) {
 	var (
-		rule              recurrencedomain.Rule
-		rawType           string
-		rawSpecificDates  []byte
+		rule             recurrencedomain.Rule
+		rawType          string
+		rawSpecificDates []byte
 	)
 
 	if err := scanner.Scan(
@@ -164,7 +186,6 @@ func scanRule(scanner recurrenceScanner) (*recurrencedomain.Rule, error) {
 	}
 
 	rule.Type = recurrencedomain.Type(rawType)
-
 	if len(rawSpecificDates) > 0 {
 		if err := json.Unmarshal(rawSpecificDates, &rule.SpecificDates); err != nil {
 			return nil, err

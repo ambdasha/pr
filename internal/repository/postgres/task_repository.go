@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	recurrencedomain "example.com/taskservice/internal/domain/recurrence"
 	taskdomain "example.com/taskservice/internal/domain/task"
 )
 
@@ -28,7 +29,7 @@ func (r *Repository) Create(ctx context.Context, task *taskdomain.Task) (*taskdo
 		RETURNING id, title, description, status, generated_by_rule_id, scheduled_for, created_at, updated_at
 	`
 
-	row := r.pool.QueryRow(
+	row := dbFromContext(ctx, r.pool).QueryRow(
 		ctx,
 		query,
 		task.Title,
@@ -49,24 +50,32 @@ func (r *Repository) CreateGeneratedTask(
 	scheduledFor time.Time,
 	ruleID int64,
 ) (*taskdomain.Task, error) {
-	template, err := r.GetByID(ctx, templateTaskID)
+	const query = `
+		INSERT INTO tasks (
+			title, description, status, generated_by_rule_id, scheduled_for, created_at, updated_at
+		)
+		SELECT t.title, t.description, $1, $2, $3, $4, $4
+		FROM tasks t
+		WHERE t.id = $5
+		ON CONFLICT (generated_by_rule_id, scheduled_for) DO NOTHING
+		RETURNING id, title, description, status, generated_by_rule_id, scheduled_for, created_at, updated_at
+	`
+
+	now := time.Now().UTC()
+	row := dbFromContext(ctx, r.pool).QueryRow(ctx, query, taskdomain.StatusNew, ruleID, scheduledFor, now, templateTaskID)
+	created, err := scanTask(row)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Either the template task is missing or a concurrent worker already created this occurrence.
+			if _, getErr := r.GetByID(ctx, templateTaskID); getErr != nil {
+				return nil, getErr
+			}
+			return nil, recurrencedomain.ErrDuplicateTask
+		}
 		return nil, err
 	}
 
-	now := time.Now().UTC()
-	generatedByRuleID := ruleID
-	task := &taskdomain.Task{
-		Title:             template.Title,
-		Description:       template.Description,
-		Status:            taskdomain.StatusNew,
-		GeneratedByRuleID: &generatedByRuleID,
-		ScheduledFor:      &scheduledFor,
-		CreatedAt:         now,
-		UpdatedAt:         now,
-	}
-
-	return r.Create(ctx, task)
+	return created, nil
 }
 
 func (r *Repository) ExistsGeneratedTask(ctx context.Context, ruleID int64, scheduledFor time.Time) (bool, error) {
@@ -80,7 +89,7 @@ func (r *Repository) ExistsGeneratedTask(ctx context.Context, ruleID int64, sche
 	`
 
 	var exists bool
-	if err := r.pool.QueryRow(ctx, query, ruleID, scheduledFor).Scan(&exists); err != nil {
+	if err := dbFromContext(ctx, r.pool).QueryRow(ctx, query, ruleID, scheduledFor).Scan(&exists); err != nil {
 		return false, err
 	}
 
@@ -94,7 +103,7 @@ func (r *Repository) GetByID(ctx context.Context, id int64) (*taskdomain.Task, e
 		WHERE id = $1
 	`
 
-	row := r.pool.QueryRow(ctx, query, id)
+	row := dbFromContext(ctx, r.pool).QueryRow(ctx, query, id)
 	found, err := scanTask(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -118,7 +127,7 @@ func (r *Repository) Update(ctx context.Context, task *taskdomain.Task) (*taskdo
 		RETURNING id, title, description, status, generated_by_rule_id, scheduled_for, created_at, updated_at
 	`
 
-	row := r.pool.QueryRow(ctx, query, task.Title, task.Description, task.Status, task.UpdatedAt, task.ID)
+	row := dbFromContext(ctx, r.pool).QueryRow(ctx, query, task.Title, task.Description, task.Status, task.UpdatedAt, task.ID)
 	updated, err := scanTask(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -134,7 +143,7 @@ func (r *Repository) Update(ctx context.Context, task *taskdomain.Task) (*taskdo
 func (r *Repository) Delete(ctx context.Context, id int64) error {
 	const query = `DELETE FROM tasks WHERE id = $1`
 
-	result, err := r.pool.Exec(ctx, query, id)
+	result, err := dbFromContext(ctx, r.pool).Exec(ctx, query, id)
 	if err != nil {
 		return err
 	}
@@ -153,7 +162,7 @@ func (r *Repository) List(ctx context.Context) ([]taskdomain.Task, error) {
 		ORDER BY id DESC
 	`
 
-	rows, err := r.pool.Query(ctx, query)
+	rows, err := dbFromContext(ctx, r.pool).Query(ctx, query)
 	if err != nil {
 		return nil, err
 	}
