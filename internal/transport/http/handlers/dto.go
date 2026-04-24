@@ -1,17 +1,45 @@
 package handlers
 
 import (
+	"encoding/json"
+	"fmt"
 	"time"
 
 	recurrencedomain "example.com/taskservice/internal/domain/recurrence"
 	taskdomain "example.com/taskservice/internal/domain/task"
 )
 
+type DateOnly struct {
+	time.Time
+}
+
+func (d *DateOnly) UnmarshalJSON(data []byte) error {
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if raw == "" {
+		return fmt.Errorf("date must not be empty")
+	}
+
+	parsed, err := time.Parse("2006-01-02", raw)
+	if err != nil {
+		return fmt.Errorf("invalid date %q: %w", raw, err)
+	}
+
+	d.Time = parsed.UTC()
+	return nil
+}
+
+func (d DateOnly) MarshalJSON() ([]byte, error) {
+	return json.Marshal(d.Time.UTC().Format("2006-01-02"))
+}
+
 type recurrenceDTO struct {
 	Type          recurrencedomain.Type `json:"type"`
 	DayOfMonth    *int                  `json:"day_of_month,omitempty"`
-	SpecificDates []time.Time           `json:"specific_dates,omitempty"`
-	IsActive      bool                  `json:"is_active"`
+	SpecificDates []DateOnly            `json:"specific_dates,omitempty"`
+	IsActive      *bool                 `json:"is_active,omitempty"`
 }
 
 type taskMutationDTO struct {

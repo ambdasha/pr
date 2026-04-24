@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gorilla/mux"
 
@@ -122,9 +123,22 @@ func mapRecurrenceDTO(dto *recurrenceDTO) *taskusecase.RecurrenceInput {
 	return &taskusecase.RecurrenceInput{
 		Type:          dto.Type,
 		DayOfMonth:    dto.DayOfMonth,
-		SpecificDates: dto.SpecificDates,
+		SpecificDates: mapDateOnlySlice(dto.SpecificDates),
 		IsActive:      dto.IsActive,
 	}
+}
+
+func mapDateOnlySlice(values []DateOnly) []time.Time {
+	if len(values) == 0 {
+		return nil
+	}
+
+	result := make([]time.Time, 0, len(values))
+	for _, value := range values {
+		result = append(result, value.Time.UTC())
+	}
+
+	return result
 }
 
 func getIDFromRequest(r *http.Request) (int64, error) {
